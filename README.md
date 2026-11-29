@@ -361,6 +361,7 @@ erDiagram
 
 看板底部两个筛选器（卖家分层、卖家州）可联动全页；「卖家明细」表支持按 GMV 排序与翻页（共 2,970 行）。
 看板链接：[Olist巴西电商分析](https://demo.fanruan.com/webroot/decision/link/NVjK)
+
 ---
 
 作者：肖智星　｜　数据来源：[Kaggle - Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
