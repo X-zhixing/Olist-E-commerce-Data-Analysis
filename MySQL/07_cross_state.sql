@@ -74,3 +74,70 @@ SELECT
 FROM tmp_cross_base
 GROUP BY is_cross, is_late
 ORDER BY 类型 DESC, 到货状态;
+
+
+-- -------------------------------------------------------------
+-- ③ Kitagawa 分解
+--    总差 = Σ (w1 - w0) × (p1+p0)/2   结构效应：延迟占比不同
+--         + Σ (p1 - p0) × (w1+w0)/2   率效应：同状态下差评率不同
+--    w = 该状态订单占本组的比重；p = 该状态的差评率
+-- -------------------------------------------------------------
+WITH agg AS (
+    SELECT
+        is_late,
+        SUM(CASE WHEN is_cross = 0 THEN 1 ELSE 0 END)                              AS n0,
+        SUM(CASE WHEN is_cross = 0 AND review_score <= 2 THEN 1 ELSE 0 END)        AS b0,
+        SUM(CASE WHEN is_cross = 0 AND review_score IS NOT NULL THEN 1 ELSE 0 END) AS r0,
+        SUM(CASE WHEN is_cross = 1 THEN 1 ELSE 0 END)                              AS n1,
+        SUM(CASE WHEN is_cross = 1 AND review_score <= 2 THEN 1 ELSE 0 END)        AS b1,
+        SUM(CASE WHEN is_cross = 1 AND review_score IS NOT NULL THEN 1 ELSE 0 END) AS r1
+    FROM tmp_cross_base
+    GROUP BY is_late
+),
+share AS (
+    SELECT
+        is_late,
+        r0 / SUM(r0) OVER () AS w0,
+        r1 / SUM(r1) OVER () AS w1,
+        b0 / NULLIF(r0, 0)   AS p0,
+        b1 / NULLIF(r1, 0)   AS p1
+    FROM agg
+)
+SELECT
+    ROUND(SUM((w1 - w0) * (p1 + p0) / 2) * 100, 2)                              AS 结构效应_pp,
+    ROUND(SUM((p1 - p0) * (w1 + w0) / 2) * 100, 2)                              AS 率效应_pp,
+    ROUND(SUM((w1 - w0) * (p1 + p0) / 2 + (p1 - p0) * (w1 + w0) / 2) * 100, 2)  AS 总差异_pp
+FROM share;
+
+
+
+-- 校验
+WITH cell AS (
+  SELECT is_cross, is_late,
+         COUNT(*) AS n,
+         SUM(CASE WHEN review_score <= 2 THEN 1 ELSE 0 END) AS bad
+  FROM tmp_cross_base
+  WHERE review_score IS NOT NULL          -- 分母只算有评价订单
+  GROUP BY is_cross, is_late
+),
+share AS (
+  SELECT is_cross, is_late,
+         n * 1.0 / SUM(n) OVER (PARTITION BY is_cross) AS w,
+         bad * 1.0 / n                                 AS p
+  FROM cell
+),
+piv AS (
+  SELECT is_late,
+         MAX(CASE WHEN is_cross = 0 THEN w END) AS w0,
+         MAX(CASE WHEN is_cross = 1 THEN w END) AS w1,
+         MAX(CASE WHEN is_cross = 0 THEN p END) AS p0,
+         MAX(CASE WHEN is_cross = 1 THEN p END) AS p1
+  FROM share GROUP BY is_late
+)
+SELECT
+  ROUND(SUM((w1-w0)*(p1+p0)/2) * 100, 2) AS 结构效应_pp,
+  ROUND(SUM((p1-p0)*(w1+w0)/2) * 100, 2) AS 率效应_pp,
+  ROUND(SUM(w1*p1 - w0*p0)        * 100, 2) AS 总差异_pp,
+  ROUND((SUM((w1-w0)*(p1+p0)/2) + SUM((p1-p0)*(w1+w0)/2)
+         - SUM(w1*p1 - w0*p0)) * 100, 6) AS 校验_应为0
+FROM piv;
